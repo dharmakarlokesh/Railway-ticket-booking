@@ -1,0 +1,213 @@
+-- =====================================================
+-- 1. Users Table (with role)
+-- =====================================================
+DROP TABLE IF EXISTS users;
+CREATE TABLE users (
+    userid      INT PRIMARY KEY AUTO_INCREMENT,
+    name        VARCHAR(100) NOT NULL,
+    email       VARCHAR(100) UNIQUE NOT NULL,
+    password    VARCHAR(255) NOT NULL,
+    role        ENUM('user','admin') DEFAULT 'user'
+) ENGINE=InnoDB;
+
+-- =====================================================
+-- 2. Seat Class Helper Table
+-- =====================================================
+DROP TABLE IF EXISTS seat_class;
+CREATE TABLE seat_class (
+    class_id   INT PRIMARY KEY AUTO_INCREMENT,
+    class_name ENUM('sleeper','3ac','2ac','firstclass') UNIQUE NOT NULL
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO seat_class (class_name)
+VALUES ('sleeper'), ('3ac'), ('2ac'), ('firstclass');
+
+-- =====================================================
+-- 3. Trains Table
+--    defines capacity per class
+-- =====================================================
+DROP TABLE IF EXISTS trains;
+CREATE TABLE trains (
+    trainid         INT PRIMARY KEY AUTO_INCREMENT,
+    train_name      VARCHAR(100) NOT NULL,
+    max_sleeper     INT         NOT NULL,
+    max_3ac         INT         NOT NULL,
+    max_2ac         INT         NOT NULL,
+    max_firstclass  INT         NOT NULL
+) ENGINE=InnoDB;
+
+-- =====================================================
+-- 4. Seats Table
+--    current availability (initial = max)
+-- =====================================================
+DROP TABLE IF EXISTS seats;
+CREATE TABLE seats (
+    trainid              INT PRIMARY KEY,
+    available_sleeper    INT NOT NULL,
+    available_3ac        INT NOT NULL,
+    available_2ac        INT NOT NULL,
+    available_firstclass INT NOT NULL,
+    FOREIGN KEY (trainid) REFERENCES trains(trainid)
+      ON DELETE CASCADE
+      ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- =====================================================
+-- 5. Routes Table
+--    one route record per train
+-- =====================================================
+DROP TABLE IF EXISTS routes;
+CREATE TABLE routes (
+    routeid     INT PRIMARY KEY AUTO_INCREMENT,
+    trainid     INT NOT NULL,
+    route_name  VARCHAR(100) COMMENT 'Descriptive name (optional)',
+    FOREIGN KEY (trainid) REFERENCES trains(trainid)
+      ON DELETE CASCADE
+      ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- =====================================================
+-- 6. Route Stops Table
+--    sequenced stops with timings
+-- =====================================================
+DROP TABLE IF EXISTS route_stops;
+CREATE TABLE route_stops (
+    stopid         INT PRIMARY KEY AUTO_INCREMENT,
+    routeid        INT NOT NULL,
+    station_name   VARCHAR(50) NOT NULL,
+    stop_order     INT         NOT NULL COMMENT '1 = first, 2 = second, ...',
+    arrival_time   TIME        NOT NULL,
+    departure_time TIME        NULL COMMENT 'NULL if same as arrival or for terminus',
+    FOREIGN KEY (routeid) REFERENCES routes(routeid)
+      ON DELETE CASCADE
+      ON UPDATE CASCADE,
+    UNIQUE(routeid, stop_order),
+    UNIQUE(routeid, station_name, stop_order)
+) ENGINE=InnoDB;
+
+-- =====================================================
+-- 7. Passengers Table
+--    high‑level booking info (excl. seat assignment)
+-- =====================================================
+DROP TABLE IF EXISTS passengers;
+CREATE TABLE passengers (
+    passenger_id     INT PRIMARY KEY AUTO_INCREMENT,
+    name             VARCHAR(100) NOT NULL,
+    pnr              VARCHAR(30) NOT NULL UNIQUE,
+    email            VARCHAR(100),
+    concession_type  ENUM('student','senior citizen','disabled','none')
+                      DEFAULT 'none',
+    trainid          INT NOT NULL,
+    FOREIGN KEY (trainid) REFERENCES trains(trainid)
+      ON DELETE RESTRICT
+      ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- =====================================================
+-- 8. Tickets Table
+--    confirmed bookings with seat & coach
+-- =====================================================
+DROP TABLE IF EXISTS tickets;
+CREATE TABLE tickets (
+    pnr          VARCHAR(30) PRIMARY KEY,
+    userid       INT NOT NULL,
+    trainid      INT NOT NULL,
+    class        ENUM('sleeper','3ac','2ac','firstclass') NOT NULL,
+    from_station VARCHAR(50),
+    to_station   VARCHAR(50),
+    status       ENUM('confirmed','cancelled') DEFAULT 'confirmed',
+    amount       DECIMAL(10,2) NOT NULL,
+    seat_no      INT,
+    coach_no     VARCHAR(10),
+    FOREIGN KEY (userid)  REFERENCES users(userid)
+      ON DELETE RESTRICT
+      ON UPDATE CASCADE,
+    FOREIGN KEY (trainid) REFERENCES trains(trainid)
+      ON DELETE RESTRICT
+      ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- =====================================================
+-- 9. RAC Table
+--    Reservation Against Cancellation
+-- =====================================================
+DROP TABLE IF EXISTS rac;
+CREATE TABLE rac (
+    pnr           VARCHAR(30) PRIMARY KEY,
+    userid        INT NOT NULL,
+    trainid       INT NOT NULL,
+    class         ENUM('sleeper','3ac','2ac','firstclass') NOT NULL,
+    from_station  VARCHAR(50),
+    to_station    VARCHAR(50),
+    status        ENUM('active','cancelled') DEFAULT 'active',
+    amount        DECIMAL(10,2) NOT NULL,
+    rac_no        INT COMMENT 'RAC seat number (2 persons per RAC)',
+    FOREIGN KEY (userid)  REFERENCES users(userid)
+      ON DELETE RESTRICT
+      ON UPDATE CASCADE,
+    FOREIGN KEY (trainid) REFERENCES trains(trainid)
+      ON DELETE RESTRICT
+      ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- =====================================================
+-- 10. Waiting List Table
+-- =====================================================
+DROP TABLE IF EXISTS waiting_list;
+CREATE TABLE waiting_list (
+    pnr                VARCHAR(30) PRIMARY KEY,
+    userid             INT NOT NULL,
+    trainid            INT NOT NULL,
+    class              ENUM('sleeper','3ac','2ac','firstclass') NOT NULL,
+    from_station       VARCHAR(50),
+    to_station         VARCHAR(50),
+    status             ENUM('active','cancelled') DEFAULT 'active',
+    amount             DECIMAL(10,2) NOT NULL,
+    waiting_list_no    INT COMMENT 'Position in waiting list',
+    FOREIGN KEY (userid)  REFERENCES users(userid)
+      ON DELETE RESTRICT
+      ON UPDATE CASCADE,
+    FOREIGN KEY (trainid) REFERENCES trains(trainid)
+      ON DELETE RESTRICT
+      ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- =====================================================
+-- 11. Refund Table
+--    records processed refunds
+-- =====================================================
+DROP TABLE IF EXISTS refund;
+CREATE TABLE refund (
+    pnr            VARCHAR(30) PRIMARY KEY,
+    userid         INT NOT NULL,
+    trainid        INT NOT NULL,
+    refund_amount  DECIMAL(10,2) NOT NULL,
+    created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (userid)  REFERENCES users(userid)
+      ON DELETE RESTRICT
+      ON UPDATE CASCADE,
+    FOREIGN KEY (trainid) REFERENCES trains(trainid)
+      ON DELETE RESTRICT
+      ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- =====================================================
+-- 12. Payment Table
+--    payments and refunds log
+-- =====================================================
+DROP TABLE IF EXISTS payment;
+CREATE TABLE payment (
+    payment_id      INT PRIMARY KEY AUTO_INCREMENT,
+    pnr             VARCHAR(30) NOT NULL,
+    userid          INT NOT NULL,
+    trainid         INT NOT NULL,
+    amount          DECIMAL(10,2) NOT NULL,
+    payment_status  ENUM('Paid','Refunded') DEFAULT 'Paid',
+    payment_date    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (userid)  REFERENCES users(userid)
+      ON DELETE RESTRICT
+      ON UPDATE CASCADE,
+    FOREIGN KEY (trainid) REFERENCES trains(trainid)
+      ON DELETE RESTRICT
+      ON UPDATE CASCADE
+) ENGINE=InnoDB;
